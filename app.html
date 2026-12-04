@@ -55,6 +55,18 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
   <button type="button" id="installApp" hidden>Cài ứng dụng</button>
   <a href="./app.html" id="appLink" style="color:inherit">Bản App</a>
 
+  <div style="margin:8px 0"><label for="transport">Kết nối</label>
+    <select id="transport" style="font:inherit;padding:8px"><option value="relay">Qua kênh ghép nối</option><option value="direct">Trực tiếp qua Wi-Fi</option></select>
+  </div>
+  <details class="card" id="directSetup" hidden>
+    <summary>Ghép kết nối trực tiếp</summary>
+    <p class="hint">Dùng cùng Wi-Fi. Trên máy tính, mở extension v1.7.0 → Kết nối trực tiếp với điện thoại.</p>
+    <button type="button" id="createOffer">Tạo mã yêu cầu</button>
+    <label for="directOffer">Mã gửi sang máy tính</label><textarea id="directOffer" readonly rows="2" style="display:block;width:100%;box-sizing:border-box"></textarea>
+    <button type="button" id="copyOffer">Sao chép mã yêu cầu</button>
+    <p><label for="directAnswer">Dán mã phản hồi từ máy tính</label><textarea id="directAnswer" rows="2" maxlength="24576" style="display:block;width:100%;box-sizing:border-box"></textarea></p>
+    <button type="button" id="connectDirect">Kết nối</button>
+  </details>
   <section class="card" id="setup" hidden>
     <b>Ghép nối với máy tính (1 lần)</b>
     <div class="pair" id="pairBig">—</div>
@@ -73,6 +85,7 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
   <p class="hint">Mỗi mã chỉ gửi 1 lần trong 5 giây (tránh gửi trùng). <a href="#" id="showPair" style="color:var(--mute)">Xem lại mã ghép nối</a></p>
 </div>
 
-<script src="./scanner.js?v=2"></script>
+<script src="./direct-peer.js?v=1"></script>
+<script src="./scanner.js?v=3"></script>
 </body>
 </html>

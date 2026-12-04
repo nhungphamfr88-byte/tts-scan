@@ -38,6 +38,12 @@ $('showPair').onclick = e => { e.preventDefault(); $('setup').hidden = false; };
 
 const pending = new Map();
 const names = { shopee: 'Shopee', tiktok: 'TikTok Shop' };
+const transport = $('transport');
+transport.value = ls.get('transport', 'relay') === 'direct' ? 'direct' : 'relay';
+const directMode = () => transport.value === 'direct';
+let directPeer, directChannel;
+const connected = () => directMode() ? directChannel?.readyState === 'open' : es?.readyState === EventSource.OPEN;
+const rateLimited = () => !directMode() && blockedUntil > Date.now();
 
 // ---------- results come back on <topic>-r ----------
 let es = null;
@@ -47,14 +53,15 @@ let sending = false;
 if (blockedUntil > Date.now() && blockedCode) $('code').value = blockedCode;
 
 function updateConnection() {
-  const blocked = blockedUntil > Date.now();
-  const connected = es?.readyState === EventSource.OPEN;
-  $('netDot').classList.toggle('on', connected && !blocked);
+  const blocked = rateLimited();
+  const isConnected = connected();
+  $('netDot').classList.toggle('on', isConnected && !blocked);
   $('manual').querySelector('button').disabled = blocked || sending;
   const seconds = Math.ceil((blockedUntil - Date.now()) / 1000);
   $('netText').textContent = blocked
     ? 'Kênh tạm dừng gửi. Thử lại sau ' + (seconds >= 60 ? Math.ceil(seconds / 60) + ' phút' : seconds + ' giây') + '.'
-    : connected ? 'Đã kết nối kênh. Máy tính sẽ trả kết quả ở đây.' : 'Đang kết nối kênh…';
+    : directMode() ? (isConnected ? 'Đã kết nối trực tiếp với máy tính.' : 'Chưa kết nối. Ghép máy trong mục Kết nối trực tiếp.')
+      : isConnected ? 'Đã kết nối kênh. Máy tính sẽ trả kết quả ở đây.' : 'Đang kết nối kênh…';
 }
 
 function retryDelay(value) {
@@ -65,13 +72,20 @@ function retryDelay(value) {
 
 function listen() {
   try { es && es.close(); } catch {}
+  es = null;
+  if (directMode()) return;
   es = new EventSource(`${NTFY}/${topic}-r/sse?since=60s`);
   es.onopen = updateConnection;
   es.onerror = updateConnection;
   es.onmessage = ev => {
     try {
       const m = JSON.parse(ev.data); if (m.event !== 'message') return;
-      const r = JSON.parse(m.message), id = String(r.id);
+      receiveResult(JSON.parse(m.message));
+    } catch {}
+  };
+}
+function receiveResult(r) {
+      const id = String(r.id);
       const job = pending.get(id);
       if (!job || !r.status) return;
       if (job.platform !== 'auto' && (r.platform || 'tiktok') !== job.platform) return;
@@ -79,11 +93,48 @@ function listen() {
       job.results.set(platform + (r.shop ? ' / ' + r.shop : ''), r);
       const message = [...job.results].map(([label, result]) => label + ': ' + result.status).join(' | ');
       setLog(id, message, [...job.results.values()].some(result => result.found !== false) ? 'ok' : 'warn');
-    } catch {}
-  };
 }
-listen();
-updateConnection();
+
+function selectTransport() {
+  $('directSetup').hidden = !directMode();
+  $('showPair').hidden = directMode();
+  $('pairPill').hidden = directMode();
+  if (directMode()) $('setup').hidden = true;
+  else { directPeer?.close(); directPeer = null; directChannel = null; }
+  listen();
+  updateConnection();
+}
+transport.onchange = () => { ls.set('transport', transport.value); selectTransport(); };
+$('createOffer').onclick = async () => {
+  $('createOffer').disabled = true;
+  $('directOffer').value = '';
+  $('directAnswer').value = '';
+  try {
+    directPeer?.close();
+    directPeer = DirectPeer.create();
+    const peer = directPeer;
+    directChannel = peer.createDataChannel('scanner');
+    directChannel.onopen = updateConnection;
+    directChannel.onclose = updateConnection;
+    directChannel.onmessage = event => { try { receiveResult(JSON.parse(event.data)); } catch {} };
+    await peer.setLocalDescription(await peer.createOffer());
+    const offer = await DirectPeer.describe(peer);
+    if (peer === directPeer) $('directOffer').value = offer;
+  } catch { alertMsg('Không tạo được mã ghép trực tiếp. Kiểm tra Wi-Fi và thử lại.'); }
+  finally { $('createOffer').disabled = false; updateConnection(); }
+};
+$('copyOffer').onclick = async () => {
+  $('directOffer').select();
+  try { await navigator.clipboard.writeText($('directOffer').value); } catch {}
+};
+$('connectDirect').onclick = async () => {
+  try {
+    await directPeer.setRemoteDescription(DirectPeer.decode($('directAnswer').value, 'answer'));
+    $('directAnswer').value = '';
+    updateConnection();
+  } catch { alertMsg('Mã phản hồi không hợp lệ. Tạo lại mã yêu cầu và ghép lại.'); }
+};
+selectTransport();
 setInterval(updateConnection, 1000);
 
 // ---------- send a scanned code ----------
@@ -93,9 +144,9 @@ async function send(raw, manual = false) {
   const m = code.match(/order_no=(\d{15,22})/); if (m) code = m[1];
   code = code.replace(/\s+/g, '').slice(0, 60);
   if (!/^[a-z0-9_-]{4,60}$/i.test(code)) { alertMsg('Mã quét không hợp lệ.'); return; }
-  if (sending || blockedUntil > Date.now()) return false;
+  if (sending || rateLimited()) return false;
   const platform = $('platform').value;
-  if (es.readyState !== EventSource.OPEN) { alertMsg('Đang kết nối kênh. Giữ mã và thử gửi lại.'); return; }
+  if (!connected()) { alertMsg('Chưa kết nối. Giữ mã và thử gửi lại.'); return; }
   for (const [key, time] of recent) if (Date.now() - time >= 5000) recent.delete(key);
   if (!manual && recent.has(code) && Date.now() - recent.get(code) < 5000) return;
   recent.set(code, Date.now());
@@ -118,7 +169,13 @@ async function send(raw, manual = false) {
   }
   ping();
   try {
-    const r = await fetch(`${NTFY}/${topic}`, { method: 'POST', body: JSON.stringify({ id, code, platform, shop: '' }) });
+    const payload = JSON.stringify({ id, code, platform, shop: '' });
+    if (directMode()) {
+      directChannel.send(payload);
+      setLog(id, 'Đã gửi trực tiếp · đang chờ Seller Center', 'warn');
+      return true;
+    }
+    const r = await fetch(`${NTFY}/${topic}`, { method: 'POST', body: payload });
     if (r.status === 429) {
       blockedUntil = Date.now() + retryDelay(r.headers.get('Retry-After'));
       blockedCode = code;
@@ -201,7 +258,7 @@ async function startCam() {
 }
 async function hit(text) {
   const code = text.trim();
-  if (sending || blockedUntil > Date.now() || es.readyState !== EventSource.OPEN || lastCameraCode === code) return;
+  if (sending || rateLimited() || !connected() || lastCameraCode === code) return;
   lastCameraCode = code;
   if (await send(code)) {
     const f = $('flash'); if (f) { f.classList.add('on'); setTimeout(() => f.classList.remove('on'), 80); }
