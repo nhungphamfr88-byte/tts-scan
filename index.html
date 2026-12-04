@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111111">
-<title>Quét đơn TikTok Shop</title>
+<title>Quét đơn TikTok Shop &amp; Shopee</title>
 <style>
 :root{--bg:#0e0e0e;--paper:#1b1b1b;--ink:#f3f3ef;--mute:#a3a39d;--hot:#ff3d5a;--ok:#4bd38a;--bad:#ff6b74;--warn:#f5b24a}
 *{box-sizing:border-box;min-width:0}
@@ -40,17 +40,23 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
 .pair{font:800 34px ui-monospace,monospace;letter-spacing:4px;text-align:center;margin:8px 0}
 .hint{color:var(--mute);font-size:13px;margin:6px 0 0}
 </style>
+<meta name="theme-color" content="#171717">
 </head>
 <body>
 <div class="wrap">
-  <header><h1>Quét đơn TikTok Shop</h1><span class="pill" id="pairPill" title="Mã ghép nối">—</span></header>
+  <header><h1>Quét đơn TikTok Shop &amp; Shopee</h1><span class="pill" id="pairPill" title="Mã ghép nối">—</span></header>
 
-  <p class="hint" style="margin:0 0 8px">Tự nhận diện shop: cả 2 máy tính cùng tra, shop nào có đơn sẽ báo về đây.</p>
+  <label for="platform">Sàn tra cứu</label>
+  <select id="platform" style="font:inherit;padding:8px;margin:0 0 8px">
+    <option value="auto">Tự động</option><option value="tiktok">TikTok Shop</option><option value="shopee">Shopee</option>
+  </select>
+  <button type="button" id="installApp" hidden>Cài ứng dụng</button>
+  <a href="./app.html" id="appLink" style="color:inherit">Bản App</a>
 
   <section class="card" id="setup" hidden>
     <b>Ghép nối với máy tính (1 lần)</b>
     <div class="pair" id="pairBig">—</div>
-    <p class="hint">Trên máy tính: mở Seller Center → khung đen "Quét đơn TikTok Shop" → bấm <b>📱 Điện thoại</b> → nhập mã trên. Làm ở cả 2 trình duyệt (2 shop).</p>
+    <p class="hint">Trên máy tính, bấm biểu tượng tiện ích Quét đơn → nhập mã trên → Lưu. Mở sẵn Seller Center. Với Shopee, mở mục Trả hàng/Hoàn tiền/Hủy hoặc Đơn giao không thành công.</p>
     <button type="button" class="primary" id="setupDone" style="width:100%;margin-top:10px">Đã nhập xong</button>
   </section>
 
@@ -65,154 +71,6 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
   <p class="hint">Mỗi mã chỉ gửi 1 lần trong 5 giây (tránh gửi trùng). <a href="#" id="showPair" style="color:var(--mute)">Xem lại mã ghép nối</a></p>
 </div>
 
-<script>
-{
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const ls = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-const NTFY = 'https://ntfy.sh';
-
-// ---------- pairing code (random, kept on this phone) ----------
-let pair = ls.get('pair', '');
-if (!pair) {
-  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(8));
-  pair = [...r].map(x => A[x % A.length]).join(''); ls.set('pair', pair);
-}
-const topic = 'ttsscan-' + pair.toLowerCase();
-$('pairPill').textContent = pair; $('pairBig').textContent = pair;
-$('setup').hidden = ls.get('paired', false);
-$('setupDone').onclick = () => { ls.set('paired', true); $('setup').hidden = true; };
-$('showPair').onclick = e => { e.preventDefault(); $('setup').hidden = false; };
-
-const pending = new Map(); // id -> timer: no shop answered in time = not found anywhere
-
-// ---------- results come back on <topic>-r ----------
-let es = null;
-function listen() {
-  try { es && es.close(); } catch {}
-  es = new EventSource(`${NTFY}/${topic}-r/sse`);
-  es.onopen = () => { $('netDot').classList.add('on'); $('netText').textContent = 'Đã kết nối kênh. Máy tính sẽ trả kết quả ở đây.'; };
-  es.onerror = () => { $('netDot').classList.remove('on'); $('netText').textContent = 'Mất kết nối kênh, đang thử lại…'; };
-  es.onmessage = ev => {
-    try {
-      const m = JSON.parse(ev.data); if (m.event !== 'message') return;
-      const r = JSON.parse(m.message), id = String(r.id);
-      clearTimeout(pending.get(id)); pending.delete(id);
-      setLog(id, (r.shop ? r.shop + ': ' : '') + String(r.status || ''), r.found === false ? 'bad' : null);
-    } catch {}
-  };
-}
-listen();
-
-// ---------- send a scanned code ----------
-const recent = new Map();
-async function send(raw) {
-  let code = String(raw || '').trim();
-  const m = code.match(/order_no=(\d{15,22})/); if (m) code = m[1];
-  code = code.replace(/\s+/g, '').slice(0, 60);
-  if (!code) return;
-  if (recent.has(code) && Date.now() - recent.get(code) < 5000) return;
-  recent.set(code, Date.now());
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  addLog(id, code, 'Đã gửi — 2 shop đang tra…');
-  pending.set(id, setTimeout(() => { pending.delete(id); setLog(id, 'Không tìm thấy ở cả 2 shop (hoặc máy tính chưa mở Seller Center)', 'bad'); }, 60000));
-  ping();
-  try {
-    const r = await fetch(`${NTFY}/${topic}`, { method: 'POST', body: JSON.stringify({ id, code, shop: '' }) });
-    if (r.status === 429) setLog(id, 'Hết lượt gửi miễn phí hôm nay (giới hạn ntfy.sh). Thử lại sau hoặc dùng mạng khác.');
-    else if (!r.ok) setLog(id, 'Lỗi gửi (' + r.status + ')');
-  } catch { setLog(id, 'Không gửi được — kiểm tra mạng'); }
-}
-$('manual').onsubmit = e => { e.preventDefault(); recent.delete($('code').value.trim()); send($('code').value); $('code').value = ''; };
-function alertMsg(t) { addLog('m' + Date.now(), '—', t); }
-
-// ---------- live camera ----------
-let stream = null, timer = null, det = null, zx = null, track = null, torch = false;
-async function detector() {
-  if (det !== null) return det;
-  det = false;
-  try { if ('BarcodeDetector' in window) { const f = await BarcodeDetector.getSupportedFormats(); if (f.length) det = new BarcodeDetector({ formats: f.filter(x => x !== 'unknown') }); } } catch {}
-  return det;
-}
-async function loadZX() {
-  for (const src of ['https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js', 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js']) {
-    if (window.ZXing) break;
-    await new Promise(ok => { const s = document.createElement('script'); s.src = src; s.onload = s.onerror = ok; setTimeout(ok, 10000); document.head.appendChild(s); });
-  }
-  return window.ZXing ? new ZXing.BrowserMultiFormatReader() : null;
-}
-function pick(vals) {
-  const v = vals.map(s => String(s).trim()).filter(Boolean);
-  return v.find(s => /^\d{15,22}$/.test(s)) || v.find(s => /^[A-Z]{2,}[A-Z0-9]{8,}$/i.test(s)) || v.sort((a, b) => b.length - a.length)[0] || null;
-}
-async function startCam() {
-  $('cam').innerHTML = '<video id="vid" playsinline muted autoplay></video><div class="frame"></div><div class="laser"></div><div class="flash" id="flash"></div>';
-  const vid = $('vid');
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, focusMode: 'continuous' }, audio: false });
-  } catch (e) {
-    stopCam();
-    alertMsg(e.name === 'NotAllowedError' ? 'Chưa cho phép camera: bấm biểu tượng ổ khoá/cài đặt trang trên thanh địa chỉ → Camera → Cho phép, rồi tải lại.' : 'Không mở được camera (' + e.name + ').');
-    return;
-  }
-  vid.srcObject = stream; await vid.play().catch(() => {});
-  track = stream.getVideoTracks()[0];
-  try { const c = track.getCapabilities && track.getCapabilities(); $('torchBtn').hidden = !(c && c.torch); } catch {}
-  $('camBtn').textContent = 'Tắt camera';
-  const d = await detector();
-  if (d) {
-    const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
-    let busy = false;
-    timer = setInterval(async () => {
-      if (busy || !vid.videoWidth) return; busy = true;
-      try {
-        c.width = vid.videoWidth; c.height = vid.videoHeight; x.drawImage(vid, 0, 0);
-        const r = await d.detect(c);
-        if (r.length) { const t = pick(r.map(b => b.rawValue)); if (t) hit(t); }
-      } catch {} finally { busy = false; }
-    }, 180);
-  } else {
-    zx = await loadZX();
-    if (!zx) { alertMsg('Máy này không đọc được mã vạch trên trình duyệt. Mở trang bằng Chrome.'); return; }
-    zx.decodeFromStream(stream, vid, r => { if (r) hit(r.getText()); }).catch(() => {});
-  }
-}
-function hit(text) {
-  const before = recent.get(text);
-  send(text);
-  if (!before || Date.now() - before >= 5000) {
-    const f = $('flash'); if (f) { f.classList.add('on'); setTimeout(() => f.classList.remove('on'), 80); }
-    try { navigator.vibrate && navigator.vibrate(80); } catch {}
-    beep();
-  }
-}
-function stopCam() {
-  clearInterval(timer); timer = null;
-  try { zx && zx.reset(); } catch {}
-  try { stream && stream.getTracks().forEach(t => t.stop()); } catch {}
-  stream = null; track = null; torch = false;
-  $('cam').innerHTML = '<div>Bấm <b>Bật camera</b> rồi đưa mã vạch vào khung</div>';
-  $('camBtn').textContent = 'Bật camera'; $('torchBtn').hidden = true;
-}
-$('camBtn').onclick = () => stream ? stopCam() : startCam();
-$('torchBtn').onclick = async () => { try { torch = !torch; await track.applyConstraints({ advanced: [{ torch }] }); } catch {} };
-document.addEventListener('visibilitychange', () => { if (document.hidden && stream) stopCam(); });
-
-let ac = null;
-function ping() { try { ac = ac || new AudioContext(); } catch {} }
-function beep() { try { const o = ac.createOscillator(); o.frequency.value = 1300; o.connect(ac.destination); o.start(); o.stop(ac.currentTime + .09); } catch {} }
-
-// ---------- log ----------
-const cls = s => /không tìm thấy|lỗi|hủy|không thành công|từ chối|hết lượt/i.test(s) ? 'bad' : /hoàn tất|đã giao|hoàn thành/i.test(s) ? 'ok' : 'warn';
-function addLog(id, code, msg) {
-  const li = document.createElement('li'); li.dataset.id = id;
-  li.innerHTML = `<time>${new Date().toLocaleTimeString('vi-VN')}</time><span class="code">${esc(code)}</span><span class="res warn">${esc(msg)}</span>`;
-  $('log').prepend(li); while ($('log').children.length > 50) $('log').lastChild.remove();
-}
-function setLog(id, status, force) {
-  document.querySelectorAll(`li[data-id="${CSS.escape(id)}"] .res`).forEach(el => { el.textContent = status || '—'; el.className = 'res ' + (force || cls(status)); });
-}
-}
-</script>
+<script src="./scanner.js"></script>
 </body>
 </html>

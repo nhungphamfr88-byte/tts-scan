@@ -1,0 +1,23 @@
+{
+  "id": "./app.html",
+  "name": "Quét đơn TikTok Shop và Shopee",
+  "short_name": "Quét đơn",
+  "start_url": "./app.html",
+  "scope": "./",
+  "lang": "vi",
+  "display": "standalone",
+  "background_color": "#f6f5f1",
+  "theme_color": "#171717",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
