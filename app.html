@@ -16,8 +16,17 @@ header h1{flex:1;font-size:20px;margin:0}
 .pill{font:700 13px ui-monospace,monospace;padding:4px 8px;border-radius:999px;background:var(--paper);border:1px solid #333}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}
 button{font:700 16px system-ui,sans-serif;min-height:48px;border-radius:10px;border:2px solid var(--ink);background:transparent;color:var(--ink);padding:0 12px;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
 button[aria-pressed=true],button.primary{background:var(--ink);color:#111}
-button:focus-visible,input:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+select,textarea{font:inherit;color:var(--ink);background:var(--paper);border:2px solid #444;border-radius:10px;padding:8px 10px}
+textarea{display:block;width:100%;font:600 13px/1.4 ui-monospace,monospace;resize:vertical;margin:4px 0 8px}
+summary{cursor:pointer;font-weight:700}
+.ctrl-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.ctrl-row select{flex:1}
+.btn-sm{min-height:40px;font-size:14px;padding:0 12px}
+.dmsg{margin-top:8px;font-size:13px;font-weight:700;color:var(--bad)}
+.dmsg.ok{color:var(--ok)}
 .cam{position:relative;aspect-ratio:4/3;background:#000;border-radius:12px;overflow:hidden;display:grid;place-items:center;text-align:center;color:#ccc}
 .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cam .frame{position:absolute;left:8%;right:8%;top:30%;bottom:30%;border:3px solid rgba(255,255,255,.9);border-radius:8px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
@@ -29,7 +38,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--hot);outline-of
 form{display:flex;gap:8px;margin-top:8px}
 form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0 10px;border-radius:10px;border:2px solid #444;background:var(--paper);color:var(--ink)}
 .status{display:flex;align-items:center;gap:8px;font-size:14px;margin:8px 0;color:var(--mute)}
-.dot{width:10px;height:10px;border-radius:50%;background:var(--bad);flex:none}.dot.on{background:var(--ok)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--bad);flex:none}.dot.on{background:var(--ok)}.dot.warn{background:var(--warn)}
 .log{list-style:none;margin:8px 0 0;padding:0}
 .log li{padding:10px 0;border-top:1px solid #2a2a2a;display:grid;grid-template-columns:auto 1fr;gap:2px 10px}
 .log time{color:var(--mute);font-size:12px}
@@ -40,7 +49,6 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
 .pair{font:800 34px ui-monospace,monospace;letter-spacing:4px;text-align:center;margin:8px 0}
 .hint{color:var(--mute);font-size:13px;margin:6px 0 0}
 </style>
-<meta name="theme-color" content="#171717">
 <link rel="manifest" href="./app.webmanifest">
 <link rel="apple-touch-icon" href="./icon-192.png">
 </head>
@@ -48,24 +56,36 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
 <div class="wrap">
   <header><h1>Quét đơn TikTok Shop &amp; Shopee</h1><span class="pill" id="pairPill" title="Mã ghép nối">—</span></header>
 
-  <label for="platform">Sàn tra cứu</label>
-  <select id="platform" style="font:inherit;padding:8px;margin:0 0 8px">
-    <option value="auto">Tự động</option><option value="tiktok">TikTok Shop</option><option value="shopee">Shopee</option>
-  </select>
-  <button type="button" id="installApp" hidden>Cài ứng dụng</button>
-  <a href="./app.html" id="appLink" style="color:inherit">Bản App</a>
-
-  <div style="margin:8px 0"><label for="transport">Kết nối</label>
-    <select id="transport" style="font:inherit;padding:8px"><option value="relay">Qua kênh ghép nối</option><option value="direct">Trực tiếp qua Wi-Fi</option></select>
+  <div class="ctrl-row">
+    <label for="platform">Sàn tra cứu</label>
+    <select id="platform">
+      <option value="auto">Tự động</option><option value="tiktok">TikTok Shop</option><option value="shopee">Shopee</option>
+    </select>
+    <button type="button" id="installApp" class="btn-sm" hidden>Cài ứng dụng</button>
+    <a href="./app.html" id="appLink" style="color:inherit;font-size:14px">Bản App</a>
   </div>
-  <details class="card" id="directSetup" hidden>
-    <summary>Ghép kết nối trực tiếp</summary>
-    <p class="hint">Dùng cùng Wi-Fi. Trên máy tính, mở extension v1.7.0 → Kết nối trực tiếp với điện thoại.</p>
-    <button type="button" id="createOffer">Tạo mã yêu cầu</button>
-    <label for="directOffer">Mã gửi sang máy tính</label><textarea id="directOffer" readonly rows="2" style="display:block;width:100%;box-sizing:border-box"></textarea>
-    <button type="button" id="copyOffer">Sao chép mã yêu cầu</button>
-    <p><label for="directAnswer">Dán mã phản hồi từ máy tính</label><textarea id="directAnswer" rows="2" maxlength="24576" style="display:block;width:100%;box-sizing:border-box"></textarea></p>
-    <button type="button" id="connectDirect">Kết nối</button>
+
+  <div class="ctrl-row">
+    <label for="transport">Kết nối</label>
+    <select id="transport">
+      <option value="direct">Trực tiếp qua Wi-Fi (không giới hạn)</option>
+      <option value="relay">Qua kênh ghép nối ntfy.sh (dự phòng)</option>
+    </select>
+  </div>
+  <details class="card" id="directSetup" open>
+    <summary>Ghép kết nối trực tiếp qua Wi-Fi</summary>
+    <p class="hint">Dùng cùng mạng Wi-Fi (không qua bên thứ 3, không giới hạn). Trên máy tính, mở extension <b>v1.7.0</b> (biểu tượng trên thanh công cụ hoặc mục <b>📱 Điện thoại</b> trong Seller Center).</p>
+    <div class="row">
+      <button type="button" id="createOffer" class="btn-sm primary">Tạo mã yêu cầu</button>
+      <button type="button" id="disconnectDirect" class="btn-sm" hidden>Ngắt kết nối</button>
+    </div>
+    <label for="directOffer" style="display:block;margin-top:8px;font-size:14px">1. Mã gửi sang máy tính</label>
+    <textarea id="directOffer" readonly rows="2" placeholder="Bấm Tạo mã yêu cầu để lấy mã…"></textarea>
+    <button type="button" id="copyOffer" class="btn-sm" style="width:100%">Sao chép mã yêu cầu</button>
+    <label for="directAnswer" style="display:block;margin-top:10px;font-size:14px">2. Dán mã phản hồi từ máy tính</label>
+    <textarea id="directAnswer" rows="2" maxlength="24576" placeholder="Dán mã phản hồi từ extension…"></textarea>
+    <button type="button" id="connectDirect" class="primary" style="width:100%">Kết nối</button>
+    <div class="dmsg" id="directMsg" hidden></div>
   </details>
   <section class="card" id="setup" hidden>
     <b>Ghép nối với máy tính (1 lần)</b>
@@ -81,11 +101,12 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
   </div>
   <form id="manual"><input id="code" placeholder="Hoặc gõ mã" autocomplete="off"><button>Gửi</button></form>
   <div class="status"><span class="dot" id="netDot"></span><span id="netText">Đang kết nối kênh…</span></div>
+  <button type="button" id="switchDirect" class="primary" style="width:100%;margin:4px 0 8px" hidden>Chuyển sang Trực tiếp qua Wi-Fi (không giới hạn)</button>
   <ul class="log" id="log"></ul>
   <p class="hint">Mỗi mã chỉ gửi 1 lần trong 5 giây (tránh gửi trùng). <a href="#" id="showPair" style="color:var(--mute)">Xem lại mã ghép nối</a></p>
 </div>
 
-<script src="./direct-peer.js?v=1"></script>
-<script src="./scanner.js?v=3"></script>
+<script src="./direct-peer.js?v=2"></script>
+<script src="./scanner.js?v=4"></script>
 </body>
 </html>

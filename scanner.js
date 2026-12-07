@@ -24,7 +24,7 @@ $('installApp').onclick = async () => {
   $('installApp').hidden = true;
 };
 
-// ---------- pairing code (random, kept on this phone) ----------
+// ---------- pairing code (random, kept on this phone for optional ntfy.sh fallback) ----------
 let pair = ls.get('pair', '');
 if (!pair) {
   const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(8));
@@ -39,29 +39,74 @@ $('showPair').onclick = e => { e.preventDefault(); $('setup').hidden = false; };
 const pending = new Map();
 const names = { shopee: 'Shopee', tiktok: 'TikTok Shop' };
 const transport = $('transport');
-transport.value = ls.get('transport', 'relay') === 'direct' ? 'direct' : 'relay';
+transport.value = ls.get('transport', 'direct') === 'relay' ? 'relay' : 'direct';
 const directMode = () => transport.value === 'direct';
-let directPeer, directChannel;
+let directPeer = null, directChannel = null;
 const connected = () => directMode() ? directChannel?.readyState === 'open' : es?.readyState === EventSource.OPEN;
 const rateLimited = () => !directMode() && blockedUntil > Date.now();
 
-// ---------- results come back on <topic>-r ----------
+// ---------- results come back directly via DataChannel or on <topic>-r ----------
 let es = null;
 let blockedUntil = Number(ls.get('sendBlockedUntil', 0)) || 0;
 let blockedCode = String(ls.get('sendBlockedCode', '') || '');
 let sending = false;
 if (blockedUntil > Date.now() && blockedCode) $('code').value = blockedCode;
 
+function showDirectMsg(text, ok = false) {
+  const el = $('directMsg');
+  if (!el) return;
+  if (!text) {
+    el.hidden = true;
+    el.textContent = '';
+    el.className = 'dmsg';
+    return;
+  }
+  el.hidden = false;
+  el.textContent = text;
+  el.className = ok ? 'dmsg ok' : 'dmsg';
+}
+
+function closeDirect(reason = '') {
+  const ch = directChannel;
+  const peer = directPeer;
+  directChannel = null;
+  directPeer = null;
+  if (ch) {
+    try { ch.onopen = ch.onclose = ch.onerror = ch.onmessage = null; } catch {}
+    try { ch.close(); } catch {}
+  }
+  if (peer) {
+    try { peer.ondatachannel = peer.onconnectionstatechange = peer.oniceconnectionstatechange = null; } catch {}
+    try { peer.close(); } catch {}
+  }
+  if (reason) showDirectMsg(reason, false);
+  updateConnection();
+}
+
 function updateConnection() {
   const blocked = rateLimited();
   const isConnected = connected();
-  $('netDot').classList.toggle('on', isConnected && !blocked);
+  const isConnecting = directMode() && !isConnected && Boolean(directPeer);
+  const dot = $('netDot');
+  dot.classList.toggle('on', isConnected && !blocked);
+  dot.classList.toggle('warn', blocked || (!isConnected && (isConnecting || (!directMode() && es?.readyState === EventSource.CONNECTING))));
   $('manual').querySelector('button').disabled = blocked || sending;
+  $('disconnectDirect').hidden = !directMode() || !directPeer;
+  $('switchDirect').hidden = directMode() || !blocked;
+  if (directMode() && isConnected && $('directSetup').open) $('directSetup').open = false;
+
   const seconds = Math.ceil((blockedUntil - Date.now()) / 1000);
   $('netText').textContent = blocked
-    ? 'Kênh tạm dừng gửi. Thử lại sau ' + (seconds >= 60 ? Math.ceil(seconds / 60) + ' phút' : seconds + ' giây') + '.'
-    : directMode() ? (isConnected ? 'Đã kết nối trực tiếp với máy tính.' : 'Chưa kết nối. Ghép máy trong mục Kết nối trực tiếp.')
-      : isConnected ? 'Đã kết nối kênh. Máy tính sẽ trả kết quả ở đây.' : 'Đang kết nối kênh…';
+    ? 'Kênh ntfy.sh tạm dừng gửi. Thử lại sau ' + (seconds >= 60 ? Math.ceil(seconds / 60) + ' phút' : seconds + ' giây') + '.'
+    : directMode()
+      ? (isConnected
+        ? 'Đã kết nối trực tiếp qua Wi-Fi (không giới hạn).'
+        : isConnecting
+          ? 'Đang chờ ghép nối trực tiếp qua Wi-Fi…'
+          : 'Chưa kết nối. Ghép máy trong mục Kết nối trực tiếp.')
+      : isConnected
+        ? 'Đã kết nối kênh ntfy.sh. Máy tính sẽ trả kết quả ở đây.'
+        : 'Đang kết nối kênh ntfy.sh…';
 }
 
 function retryDelay(value) {
@@ -85,55 +130,148 @@ function listen() {
   };
 }
 function receiveResult(r) {
-      const id = String(r.id);
-      const job = pending.get(id);
-      if (!job || !r.status) return;
-      if (job.platform !== 'auto' && (r.platform || 'tiktok') !== job.platform) return;
-      const platform = names[r.platform] || 'TikTok Shop';
-      job.results.set(platform + (r.shop ? ' / ' + r.shop : ''), r);
-      const message = [...job.results].map(([label, result]) => label + ': ' + result.status).join(' | ');
-      setLog(id, message, [...job.results.values()].some(result => result.found !== false) ? 'ok' : 'warn');
+  const id = String(r.id);
+  const job = pending.get(id);
+  if (!job || !r.status) return;
+  if (job.platform !== 'auto' && (r.platform || 'tiktok') !== job.platform) return;
+  const platform = names[r.platform] || 'TikTok Shop';
+  job.results.set(platform + (r.shop ? ' / ' + r.shop : ''), r);
+  const message = [...job.results].map(([label, result]) => label + ': ' + result.status).join(' | ');
+  setLog(id, message, [...job.results.values()].some(result => result.found !== false) ? 'ok' : 'warn');
 }
 
 function selectTransport() {
   $('directSetup').hidden = !directMode();
   $('showPair').hidden = directMode();
   $('pairPill').hidden = directMode();
-  if (directMode()) $('setup').hidden = true;
-  else { directPeer?.close(); directPeer = null; directChannel = null; }
+  if (directMode()) {
+    $('setup').hidden = true;
+    $('directSetup').open = !connected();
+  } else {
+    closeDirect('');
+    showDirectMsg('');
+    $('setup').hidden = ls.get('paired', false);
+  }
   listen();
   updateConnection();
 }
 transport.onchange = () => { ls.set('transport', transport.value); selectTransport(); };
+$('switchDirect').onclick = () => {
+  transport.value = 'direct';
+  ls.set('transport', 'direct');
+  selectTransport();
+};
+
 $('createOffer').onclick = async () => {
   $('createOffer').disabled = true;
   $('directOffer').value = '';
   $('directAnswer').value = '';
+  showDirectMsg('');
   try {
-    directPeer?.close();
-    directPeer = DirectPeer.create();
-    const peer = directPeer;
-    directChannel = peer.createDataChannel('scanner');
-    directChannel.onopen = updateConnection;
-    directChannel.onclose = updateConnection;
-    directChannel.onmessage = event => { try { receiveResult(JSON.parse(event.data)); } catch {} };
+    closeDirect('');
+    const peer = DirectPeer.create();
+    directPeer = peer;
+    const ch = peer.createDataChannel('scanner');
+    directChannel = ch;
+    ch.onopen = () => {
+      if (ch !== directChannel) return;
+      $('directSetup').open = false;
+      showDirectMsg('Đã kết nối trực tiếp qua Wi-Fi!', true);
+      updateConnection();
+    };
+    ch.onclose = () => {
+      if (ch !== directChannel) return;
+      closeDirect('Đã ngắt kết nối với máy tính.');
+    };
+    ch.onerror = () => {
+      if (ch !== directChannel) return;
+      showDirectMsg('Lỗi kênh truyền trực tiếp.');
+      updateConnection();
+    };
+    ch.onmessage = event => {
+      if (ch !== directChannel) return;
+      try { receiveResult(JSON.parse(event.data)); } catch {}
+    };
+    const handleState = () => {
+      if (peer !== directPeer) return;
+      const cs = peer.connectionState;
+      const ics = peer.iceConnectionState;
+      if (cs === 'failed' || ics === 'failed') {
+        closeDirect('Không kết nối được qua Wi-Fi. Kiểm tra 2 máy cùng Wi-Fi và tắt cách ly thiết bị (AP isolation).');
+      } else if (cs === 'closed' && directChannel) {
+        closeDirect('Đã ngắt kết nối với máy tính.');
+      }
+    };
+    peer.onconnectionstatechange = handleState;
+    peer.oniceconnectionstatechange = handleState;
+
     await peer.setLocalDescription(await peer.createOffer());
     const offer = await DirectPeer.describe(peer);
-    if (peer === directPeer) $('directOffer').value = offer;
-  } catch { alertMsg('Không tạo được mã ghép trực tiếp. Kiểm tra Wi-Fi và thử lại.'); }
-  finally { $('createOffer').disabled = false; updateConnection(); }
-};
-$('copyOffer').onclick = async () => {
-  $('directOffer').select();
-  try { await navigator.clipboard.writeText($('directOffer').value); } catch {}
-};
-$('connectDirect').onclick = async () => {
-  try {
-    await directPeer.setRemoteDescription(DirectPeer.decode($('directAnswer').value, 'answer'));
-    $('directAnswer').value = '';
+    if (peer === directPeer) {
+      $('directOffer').value = offer;
+      showDirectMsg('Đã tạo mã yêu cầu. Sao chép và dán sang extension trên máy tính.', true);
+    }
+  } catch {
+    closeDirect('');
+    showDirectMsg('Không tạo được mã ghép trực tiếp. Kiểm tra Wi-Fi và thử lại.');
+  } finally {
+    $('createOffer').disabled = false;
     updateConnection();
-  } catch { alertMsg('Mã phản hồi không hợp lệ. Tạo lại mã yêu cầu và ghép lại.'); }
+  }
 };
+
+$('copyOffer').onclick = async () => {
+  const val = $('directOffer').value;
+  if (!val) {
+    showDirectMsg('Hãy bấm "Tạo mã yêu cầu" trước.');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(val);
+    showDirectMsg('Đã sao chép mã yêu cầu!', true);
+  } catch {
+    try {
+      $('directOffer').select();
+      document.execCommand('copy');
+      showDirectMsg('Đã sao chép mã yêu cầu!', true);
+    } catch {
+      showDirectMsg('Không tự sao chép được. Hãy giữ chọn ô mã và sao chép thủ công.');
+    }
+  }
+};
+
+$('connectDirect').onclick = async () => {
+  if (!directPeer) {
+    showDirectMsg('Hãy bấm "Tạo mã yêu cầu" trước.');
+    return;
+  }
+  const ans = $('directAnswer').value.trim();
+  if (!ans) {
+    showDirectMsg('Vui lòng dán mã phản hồi từ máy tính.');
+    $('directAnswer').focus();
+    return;
+  }
+  $('connectDirect').disabled = true;
+  try {
+    await directPeer.setRemoteDescription(DirectPeer.decode(ans, 'answer'));
+    $('directAnswer').value = '';
+    showDirectMsg('Đang thiết lập kết nối trực tiếp…', true);
+    updateConnection();
+  } catch {
+    showDirectMsg('Mã phản hồi không hợp lệ. Kiểm tra lại hoặc tạo mã yêu cầu mới.');
+  } finally {
+    $('connectDirect').disabled = false;
+  }
+};
+
+$('disconnectDirect').onclick = () => {
+  closeDirect('');
+  $('directOffer').value = '';
+  $('directAnswer').value = '';
+  $('directSetup').open = true;
+  showDirectMsg('Đã ngắt kết nối.', false);
+};
+
 selectTransport();
 setInterval(updateConnection, 1000);
 
@@ -143,12 +281,12 @@ async function send(raw, manual = false) {
   let code = String(raw || '').trim();
   const m = code.match(/order_no=(\d{15,22})/); if (m) code = m[1];
   code = code.replace(/\s+/g, '').slice(0, 60);
-  if (!/^[a-z0-9_-]{4,60}$/i.test(code)) { alertMsg('Mã quét không hợp lệ.'); return; }
+  if (!/^[a-z0-9_-]{4,60}$/i.test(code)) { alertMsg('Mã quét không hợp lệ.'); return false; }
   if (sending || rateLimited()) return false;
   const platform = $('platform').value;
-  if (!connected()) { alertMsg('Chưa kết nối. Giữ mã và thử gửi lại.'); return; }
+  if (!connected()) { alertMsg('Chưa kết nối. Giữ mã và thử gửi lại.'); return false; }
   for (const [key, time] of recent) if (Date.now() - time >= 5000) recent.delete(key);
-  if (!manual && recent.has(code) && Date.now() - recent.get(code) < 5000) return;
+  if (!manual && recent.has(code) && Date.now() - recent.get(code) < 5000) return false;
   recent.set(code, Date.now());
   sending = true;
   updateConnection();
@@ -157,7 +295,7 @@ async function send(raw, manual = false) {
   const job = { platform, results: new Map() };
   pending.set(id, job);
   const waiting = setTimeout(() => {
-    if (pending.has(id) && !job.results.size) setLog(id, 'Chưa nhận phản hồi. Kiểm tra mã ghép nối và tab Seller Center trên máy tính.', 'warn');
+    if (pending.has(id) && !job.results.size) setLog(id, 'Chưa nhận phản hồi. Kiểm tra kết nối và tab Seller Center trên máy tính.', 'warn');
   }, 15000);
   const expiry = setTimeout(() => pending.delete(id), 90000);
   function failed(message) {
@@ -182,7 +320,7 @@ async function send(raw, manual = false) {
       ls.set('sendBlockedUntil', blockedUntil);
       ls.set('sendBlockedCode', code);
       $('code').value = code;
-      failed('Kênh đã giới hạn gửi. Đã giữ mã trong ô nhập. Khi hết thời gian chờ, bấm Gửi để thử lại.');
+      failed('Kênh ntfy.sh đã giới hạn gửi. Đã giữ mã trong ô nhập — hãy chuyển sang Trực tiếp qua Wi-Fi hoặc chờ hết giới hạn.');
       return false;
     }
     if (!r.ok) { failed('Lỗi gửi (' + r.status + ')'); return false; }
@@ -206,7 +344,7 @@ function alertMsg(t) { addLog('m' + Date.now(), '—', t); }
 
 // ---------- live camera ----------
 let stream = null, timer = null, det = null, zx = null, track = null, torch = false;
-let lastCameraCode = '';
+let lastCameraCode = '', lastCameraAt = 0;
 async function detector() {
   if (det !== null) return det;
   det = false;
@@ -258,16 +396,21 @@ async function startCam() {
 }
 async function hit(text) {
   const code = text.trim();
-  if (sending || rateLimited() || !connected() || lastCameraCode === code) return;
+  if (sending || rateLimited() || !connected() || (lastCameraCode === code && Date.now() - lastCameraAt < 5000)) return;
   lastCameraCode = code;
+  lastCameraAt = Date.now();
   if (await send(code)) {
     const f = $('flash'); if (f) { f.classList.add('on'); setTimeout(() => f.classList.remove('on'), 80); }
     try { navigator.vibrate && navigator.vibrate(80); } catch {}
     beep();
+  } else {
+    lastCameraCode = '';
+    lastCameraAt = 0;
   }
 }
 function stopCam() {
   lastCameraCode = '';
+  lastCameraAt = 0;
   clearInterval(timer); timer = null;
   try { zx && zx.reset(); } catch {}
   try { stream && stream.getTracks().forEach(t => t.stop()); } catch {}
