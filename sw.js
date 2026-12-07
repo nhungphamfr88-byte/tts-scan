@@ -1,5 +1,5 @@
-const cacheName = 'tts-scan-app-v5';
-const shell = ['./app.html', './direct-peer.js?v=2', './scanner.js?v=5', './app.webmanifest', './icon-192.png', './icon-512.png'];
+const cacheName = 'tts-scan-app-v6';
+const shell = ['./app.html', './direct-peer.js?v=3', './scanner.js?v=6', './app.webmanifest', './icon-192.png', './icon-512.png'];
 const urls = new Set(shell.map(file => new URL(file, self.location).href));
 
 self.addEventListener('install', event => {

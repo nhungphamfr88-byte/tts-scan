@@ -66,28 +66,19 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
   <div class="ctrl-row">
     <label for="transport">Kết nối</label>
     <select id="transport">
-      <option value="direct">Trực tiếp qua Wi-Fi (không giới hạn)</option>
+      <option value="direct">Mã 5 số (mọi Wi-Fi / 4G, không giới hạn)</option>
       <option value="relay">Qua kênh ghép nối ntfy.sh (dự phòng)</option>
     </select>
   </div>
   <details class="card" id="directSetup" open>
-    <summary>Ghép kết nối trực tiếp qua Wi-Fi</summary>
-    <p class="hint">Dùng cùng mạng Wi-Fi (quét không giới hạn). Bấm <b>Tạo mã 5 số</b> rồi nhập mã vào extension <b>v1.8.0</b> trên máy tính (biểu tượng trên thanh công cụ hoặc mục <b>📱 Điện thoại</b> trong Seller Center).</p>
+    <summary>Mã kết nối 5 số (mọi Wi-Fi / 4G)</summary>
+    <p class="hint">Dùng được cả <b>khác Wi-Fi hoặc 4G</b>, quét không giới hạn. Nhập mã 5 số dưới đây vào extension <b>v1.9.0</b> trên máy tính (biểu tượng trên thanh công cụ hoặc mục <b>📱 Điện thoại</b> trong Seller Center) → bấm <b>Kết nối</b>.</p>
     <div class="pair" id="directPin">— — — — —</div>
     <div class="row">
-      <button type="button" id="createOffer" class="primary">Tạo mã 5 số</button>
-      <button type="button" id="disconnectDirect" class="btn-sm" hidden>Ngắt kết nối</button>
+      <button type="button" id="createOffer" class="btn-sm">Đổi mã 5 số</button>
+      <button type="button" id="disconnectDirect" class="btn-sm" hidden>Kết nối lại</button>
     </div>
     <div class="dmsg" id="directMsg" hidden></div>
-    <details style="margin-top:10px">
-      <summary style="font-size:13px;color:var(--mute)">Ghép thủ công (dự phòng khi không có mạng ngoài)</summary>
-      <label for="directOffer" style="display:block;margin-top:8px;font-size:13px">1. Mã gửi sang máy tính</label>
-      <textarea id="directOffer" readonly rows="2" placeholder="Bấm Tạo mã 5 số để tạo mã…"></textarea>
-      <button type="button" id="copyOffer" class="btn-sm" style="width:100%">Sao chép mã yêu cầu</button>
-      <label for="directAnswer" style="display:block;margin-top:10px;font-size:13px">2. Dán mã phản hồi từ máy tính</label>
-      <textarea id="directAnswer" rows="2" maxlength="24576" placeholder="Dán mã phản hồi từ extension…"></textarea>
-      <button type="button" id="connectDirect" class="btn-sm primary" style="width:100%">Kết nối thủ công</button>
-    </details>
   </details>
   <section class="card" id="setup" hidden>
     <b>Ghép nối với máy tính (1 lần)</b>
@@ -108,7 +99,7 @@ form input{flex:1;font:600 17px ui-monospace,monospace;min-height:48px;padding:0
   <p class="hint">Mỗi mã chỉ gửi 1 lần trong 5 giây (tránh gửi trùng). <a href="#" id="showPair" style="color:var(--mute)">Xem lại mã ghép nối</a></p>
 </div>
 
-<script src="./direct-peer.js?v=2"></script>
-<script src="./scanner.js?v=5"></script>
+<script src="./direct-peer.js?v=3"></script>
+<script src="./scanner.js?v=6"></script>
 </body>
 </html>

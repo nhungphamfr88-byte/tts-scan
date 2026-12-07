@@ -41,11 +41,18 @@ const names = { shopee: 'Shopee', tiktok: 'TikTok Shop' };
 const transport = $('transport');
 transport.value = ls.get('transport', 'direct') === 'relay' ? 'relay' : 'direct';
 const directMode = () => transport.value === 'direct';
-let directPeer = null, directChannel = null, directSignalEs = null, directPin = '';
-const connected = () => directMode() ? directChannel?.readyState === 'open' : es?.readyState === EventSource.OPEN;
+const genPin = () => String(10000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90000));
+let directPin = String(ls.get('directPin', '') || '');
+if (!/^\d{5}$/.test(directPin)) {
+  directPin = genPin();
+  ls.set('directPin', directPin);
+}
+if ($('directPin')) $('directPin').textContent = directPin;
+let mqttLink = null, pcOnline = false;
+const connected = () => directMode() ? Boolean(mqttLink && mqttLink.ready) : es?.readyState === EventSource.OPEN;
 const rateLimited = () => !directMode() && blockedUntil > Date.now();
 
-// ---------- results come back directly via DataChannel or on <topic>-r ----------
+// ---------- results come back via MQTT-WSS (5-digit PIN) or on ntfy <topic>-r ----------
 let es = null;
 let blockedUntil = Number(ls.get('sendBlockedUntil', 0)) || 0;
 let blockedCode = String(ls.get('sendBlockedCode', '') || '');
@@ -66,56 +73,85 @@ function showDirectMsg(text, ok = false) {
   el.className = ok ? 'dmsg ok' : 'dmsg';
 }
 
-function closeSignal() {
-  const s = directSignalEs;
-  directSignalEs = null;
-  if (s) {
-    try { s.onopen = s.onerror = s.onmessage = null; } catch {}
-    try { s.close(); } catch {}
-  }
-}
-
 function closeDirect(reason = '') {
-  closeSignal();
-  directPin = '';
-  if ($('directPin')) $('directPin').textContent = '— — — — —';
-  const ch = directChannel;
-  const peer = directPeer;
-  directChannel = null;
-  directPeer = null;
-  if (ch) {
-    try { ch.onopen = ch.onclose = ch.onerror = ch.onmessage = null; } catch {}
-    try { ch.close(); } catch {}
-  }
-  if (peer) {
-    try { peer.ondatachannel = peer.onconnectionstatechange = peer.oniceconnectionstatechange = null; } catch {}
-    try { peer.close(); } catch {}
+  pcOnline = false;
+  const link = mqttLink;
+  mqttLink = null;
+  if (link) {
+    try { link.close(); } catch {}
   }
   if (reason) showDirectMsg(reason, false);
+  updateConnection();
+}
+
+function connectMqtt(pin = directPin) {
+  closeDirect('');
+  directPin = pin;
+  ls.set('directPin', pin);
+  if ($('directPin')) $('directPin').textContent = pin;
+  if (!directMode()) return;
+
+  const base = `ttsscan/v2/${pin}`;
+  const link = new DirectPeer.MqttLink(DirectPeer.MQTT_BROKER_URL, {
+    onOpen() {
+      if (mqttLink !== link) return;
+      link.subscribe(`${base}/res`);
+      link.subscribe(`${base}/ctrl`);
+      link.publish(`${base}/ctrl`, { type: 'ping', from: 'phone' });
+      showDirectMsg(pcOnline ? `Đã kết nối máy tính (mã ${pin})!` : `Sẵn sàng! Nhập mã ${pin} trên máy tính rồi bấm Kết nối.`, true);
+      updateConnection();
+    },
+    onClose() {
+      if (mqttLink !== link) return;
+      pcOnline = false;
+      updateConnection();
+    },
+    onMessage(topic, payload) {
+      if (mqttLink !== link) return;
+      try {
+        const d = JSON.parse(payload);
+        if (topic === `${base}/ctrl`) {
+          if (d && d.from === 'pc') {
+            pcOnline = true;
+            if (d.type === 'hello') link.publish(`${base}/ctrl`, { type: 'pong', from: 'phone' });
+            $('directSetup').open = false;
+            showDirectMsg(`Đã kết nối máy tính (mã ${pin})!`, true);
+            updateConnection();
+          }
+        } else if (topic === `${base}/res`) {
+          pcOnline = true;
+          receiveResult(d);
+          updateConnection();
+        }
+      } catch {}
+    }
+  });
+  mqttLink = link;
   updateConnection();
 }
 
 function updateConnection() {
   const blocked = rateLimited();
   const isConnected = connected();
-  const isConnecting = directMode() && !isConnected && Boolean(directPeer);
+  const isConnecting = directMode() && !isConnected && Boolean(mqttLink);
   const dot = $('netDot');
   dot.classList.toggle('on', isConnected && !blocked);
   dot.classList.toggle('warn', blocked || (!isConnected && (isConnecting || (!directMode() && es?.readyState === EventSource.CONNECTING))));
   $('manual').querySelector('button').disabled = blocked || sending;
-  $('disconnectDirect').hidden = !directMode() || !directPeer;
+  $('disconnectDirect').hidden = !directMode() || isConnected;
   $('switchDirect').hidden = directMode() || !blocked;
-  if (directMode() && isConnected && $('directSetup').open) $('directSetup').open = false;
+  if (directMode()) $('pairPill').textContent = directPin;
+  else $('pairPill').textContent = pair;
 
   const seconds = Math.ceil((blockedUntil - Date.now()) / 1000);
   $('netText').textContent = blocked
     ? 'Kênh ntfy.sh tạm dừng gửi. Thử lại sau ' + (seconds >= 60 ? Math.ceil(seconds / 60) + ' phút' : seconds + ' giây') + '.'
     : directMode()
       ? (isConnected
-        ? 'Đã kết nối trực tiếp qua Wi-Fi (không giới hạn).'
-        : isConnecting
-          ? (directPin ? 'Đang chờ máy tính nhập mã ' + directPin + '…' : 'Đang chờ ghép nối trực tiếp qua Wi-Fi…')
-          : 'Chưa kết nối. Bấm Tạo mã 5 số để ghép với máy tính.')
+        ? (pcOnline
+          ? `Đã kết nối máy tính (mã ${directPin} · mọi Wi-Fi/4G, không giới hạn).`
+          : `Sẵn sàng (mã ${directPin}) — nhập mã trên máy tính để kết nối.`)
+        : 'Đang kết nối kênh mã 5 số…')
       : isConnected
         ? 'Đã kết nối kênh ntfy.sh. Máy tính sẽ trả kết quả ở đây.'
         : 'Đang kết nối kênh ntfy.sh…';
@@ -155,10 +191,11 @@ function receiveResult(r) {
 function selectTransport() {
   $('directSetup').hidden = !directMode();
   $('showPair').hidden = directMode();
-  $('pairPill').hidden = directMode();
+  $('pairPill').hidden = false;
   if (directMode()) {
     $('setup').hidden = true;
-    $('directSetup').open = !connected();
+    $('directSetup').open = !pcOnline;
+    connectMqtt(directPin);
   } else {
     closeDirect('');
     showDirectMsg('');
@@ -174,157 +211,14 @@ $('switchDirect').onclick = () => {
   selectTransport();
 };
 
-$('createOffer').onclick = async () => {
-  $('createOffer').disabled = true;
-  $('directOffer').value = '';
-  $('directAnswer').value = '';
-  showDirectMsg('');
-  try {
-    closeDirect('');
-    const pin = String(10000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90000));
-    const sid = [...crypto.getRandomValues(new Uint8Array(4))].map(b => b.toString(16).padStart(2, '0')).join('');
-    const peer = DirectPeer.create();
-    directPeer = peer;
-    directPin = pin;
-    $('directPin').textContent = pin;
-    const ch = peer.createDataChannel('scanner');
-    directChannel = ch;
-    ch.onopen = () => {
-      if (ch !== directChannel) return;
-      closeSignal();
-      $('directSetup').open = false;
-      showDirectMsg('Đã kết nối trực tiếp qua Wi-Fi!', true);
-      updateConnection();
-    };
-    ch.onclose = () => {
-      if (ch !== directChannel) return;
-      closeDirect('Đã ngắt kết nối với máy tính.');
-    };
-    ch.onerror = () => {
-      if (ch !== directChannel) return;
-      showDirectMsg('Lỗi kênh truyền trực tiếp.');
-      updateConnection();
-    };
-    ch.onmessage = event => {
-      if (ch !== directChannel) return;
-      try { receiveResult(JSON.parse(event.data)); } catch {}
-    };
-    const handleState = () => {
-      if (peer !== directPeer) return;
-      const cs = peer.connectionState;
-      const ics = peer.iceConnectionState;
-      if (cs === 'failed' || ics === 'failed') {
-        closeDirect('Không kết nối được qua Wi-Fi. Kiểm tra 2 máy cùng Wi-Fi và tắt cách ly thiết bị (AP isolation).');
-      } else if (cs === 'closed' && directChannel) {
-        closeDirect('Đã ngắt kết nối với máy tính.');
-      }
-    };
-    peer.onconnectionstatechange = handleState;
-    peer.oniceconnectionstatechange = handleState;
-
-    showDirectMsg('Đang tạo mã 5 số…', true);
-    await peer.setLocalDescription(await peer.createOffer());
-    const offer = await DirectPeer.describe(peer);
-    if (peer !== directPeer) return;
-    $('directOffer').value = offer;
-
-    const sig = new EventSource(`${NTFY}/ttsscan-p-${pin}-a/sse?since=10s`);
-    directSignalEs = sig;
-    let answered = false;
-    sig.onmessage = async ev => {
-      if (sig !== directSignalEs || peer !== directPeer || answered) return;
-      try {
-        const m = JSON.parse(ev.data);
-        if (m.event !== 'message') return;
-        const d = JSON.parse(m.message);
-        if (!d || d.sid !== sid || !d.answer) return;
-        answered = true;
-        closeSignal();
-        showDirectMsg('Đã nhận phản hồi từ máy tính, đang kết nối Wi-Fi…', true);
-        await peer.setRemoteDescription(DirectPeer.decode(d.answer, 'answer'));
-        updateConnection();
-      } catch {
-        answered = false;
-      }
-    };
-
-    try {
-      const res = await fetch(`${NTFY}/ttsscan-p-${pin}-o`, {
-        method: 'POST',
-        body: JSON.stringify({ sid, offer })
-      });
-      if (peer !== directPeer) return;
-      if (res.ok) {
-        showDirectMsg('Nhập mã ' + pin + ' trên máy tính rồi bấm Kết nối.', true);
-      } else {
-        closeSignal();
-        showDirectMsg('Không gửi được mã 5 số (' + res.status + '). Dùng mục Ghép thủ công bên dưới.');
-      }
-    } catch {
-      if (peer !== directPeer) return;
-      closeSignal();
-      showDirectMsg('Không gửi được mã 5 số (lỗi mạng). Dùng mục Ghép thủ công bên dưới.');
-    }
-  } catch {
-    closeDirect('');
-    showDirectMsg('Không tạo được mã ghép trực tiếp. Kiểm tra Wi-Fi và thử lại.');
-  } finally {
-    $('createOffer').disabled = false;
-    updateConnection();
-  }
-};
-
-$('copyOffer').onclick = async () => {
-  const val = $('directOffer').value;
-  if (!val) {
-    showDirectMsg('Hãy bấm "Tạo mã yêu cầu" trước.');
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(val);
-    showDirectMsg('Đã sao chép mã yêu cầu!', true);
-  } catch {
-    try {
-      $('directOffer').select();
-      document.execCommand('copy');
-      showDirectMsg('Đã sao chép mã yêu cầu!', true);
-    } catch {
-      showDirectMsg('Không tự sao chép được. Hãy giữ chọn ô mã và sao chép thủ công.');
-    }
-  }
-};
-
-$('connectDirect').onclick = async () => {
-  if (!directPeer) {
-    showDirectMsg('Hãy bấm "Tạo mã yêu cầu" trước.');
-    return;
-  }
-  const ans = $('directAnswer').value.trim();
-  if (!ans) {
-    showDirectMsg('Vui lòng dán mã phản hồi từ máy tính.');
-    $('directAnswer').focus();
-    return;
-  }
-  $('connectDirect').disabled = true;
-  try {
-    closeSignal();
-    await directPeer.setRemoteDescription(DirectPeer.decode(ans, 'answer'));
-    $('directAnswer').value = '';
-    showDirectMsg('Đang thiết lập kết nối trực tiếp…', true);
-    updateConnection();
-  } catch {
-    showDirectMsg('Mã phản hồi không hợp lệ. Kiểm tra lại hoặc tạo mã yêu cầu mới.');
-  } finally {
-    $('connectDirect').disabled = false;
-  }
+$('createOffer').onclick = () => {
+  const pin = genPin();
+  $('directSetup').open = true;
+  connectMqtt(pin);
 };
 
 $('disconnectDirect').onclick = () => {
-  closeDirect('');
-  $('directOffer').value = '';
-  $('directAnswer').value = '';
-  $('directSetup').open = true;
-  showDirectMsg('Đã ngắt kết nối.', false);
+  connectMqtt(directPin);
 };
 
 selectTransport();
@@ -364,8 +258,9 @@ async function send(raw, manual = false) {
   try {
     const payload = JSON.stringify({ id, code, platform, shop: '' });
     if (directMode()) {
-      directChannel.send(payload);
-      setLog(id, 'Đã gửi trực tiếp · đang chờ Seller Center', 'warn');
+      const ok = mqttLink && mqttLink.publish(`ttsscan/v2/${directPin}/scan`, payload);
+      if (!ok) { failed('Chưa kết nối kênh mã 5 số. Kiểm tra mạng và thử lại.'); return false; }
+      setLog(id, 'Đã gửi · đang chờ Seller Center', 'warn');
       return true;
     }
     const r = await fetch(`${NTFY}/${topic}`, { method: 'POST', body: payload });
