@@ -41,7 +41,7 @@ const names = { shopee: 'Shopee', tiktok: 'TikTok Shop' };
 const transport = $('transport');
 transport.value = ls.get('transport', 'direct') === 'relay' ? 'relay' : 'direct';
 const directMode = () => transport.value === 'direct';
-let directPeer = null, directChannel = null;
+let directPeer = null, directChannel = null, directSignalEs = null, directPin = '';
 const connected = () => directMode() ? directChannel?.readyState === 'open' : es?.readyState === EventSource.OPEN;
 const rateLimited = () => !directMode() && blockedUntil > Date.now();
 
@@ -66,7 +66,19 @@ function showDirectMsg(text, ok = false) {
   el.className = ok ? 'dmsg ok' : 'dmsg';
 }
 
+function closeSignal() {
+  const s = directSignalEs;
+  directSignalEs = null;
+  if (s) {
+    try { s.onopen = s.onerror = s.onmessage = null; } catch {}
+    try { s.close(); } catch {}
+  }
+}
+
 function closeDirect(reason = '') {
+  closeSignal();
+  directPin = '';
+  if ($('directPin')) $('directPin').textContent = '— — — — —';
   const ch = directChannel;
   const peer = directPeer;
   directChannel = null;
@@ -102,8 +114,8 @@ function updateConnection() {
       ? (isConnected
         ? 'Đã kết nối trực tiếp qua Wi-Fi (không giới hạn).'
         : isConnecting
-          ? 'Đang chờ ghép nối trực tiếp qua Wi-Fi…'
-          : 'Chưa kết nối. Ghép máy trong mục Kết nối trực tiếp.')
+          ? (directPin ? 'Đang chờ máy tính nhập mã ' + directPin + '…' : 'Đang chờ ghép nối trực tiếp qua Wi-Fi…')
+          : 'Chưa kết nối. Bấm Tạo mã 5 số để ghép với máy tính.')
       : isConnected
         ? 'Đã kết nối kênh ntfy.sh. Máy tính sẽ trả kết quả ở đây.'
         : 'Đang kết nối kênh ntfy.sh…';
@@ -169,12 +181,17 @@ $('createOffer').onclick = async () => {
   showDirectMsg('');
   try {
     closeDirect('');
+    const pin = String(10000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90000));
+    const sid = [...crypto.getRandomValues(new Uint8Array(4))].map(b => b.toString(16).padStart(2, '0')).join('');
     const peer = DirectPeer.create();
     directPeer = peer;
+    directPin = pin;
+    $('directPin').textContent = pin;
     const ch = peer.createDataChannel('scanner');
     directChannel = ch;
     ch.onopen = () => {
       if (ch !== directChannel) return;
+      closeSignal();
       $('directSetup').open = false;
       showDirectMsg('Đã kết nối trực tiếp qua Wi-Fi!', true);
       updateConnection();
@@ -205,11 +222,48 @@ $('createOffer').onclick = async () => {
     peer.onconnectionstatechange = handleState;
     peer.oniceconnectionstatechange = handleState;
 
+    showDirectMsg('Đang tạo mã 5 số…', true);
     await peer.setLocalDescription(await peer.createOffer());
     const offer = await DirectPeer.describe(peer);
-    if (peer === directPeer) {
-      $('directOffer').value = offer;
-      showDirectMsg('Đã tạo mã yêu cầu. Sao chép và dán sang extension trên máy tính.', true);
+    if (peer !== directPeer) return;
+    $('directOffer').value = offer;
+
+    const sig = new EventSource(`${NTFY}/ttsscan-p-${pin}-a/sse?since=10s`);
+    directSignalEs = sig;
+    let answered = false;
+    sig.onmessage = async ev => {
+      if (sig !== directSignalEs || peer !== directPeer || answered) return;
+      try {
+        const m = JSON.parse(ev.data);
+        if (m.event !== 'message') return;
+        const d = JSON.parse(m.message);
+        if (!d || d.sid !== sid || !d.answer) return;
+        answered = true;
+        closeSignal();
+        showDirectMsg('Đã nhận phản hồi từ máy tính, đang kết nối Wi-Fi…', true);
+        await peer.setRemoteDescription(DirectPeer.decode(d.answer, 'answer'));
+        updateConnection();
+      } catch {
+        answered = false;
+      }
+    };
+
+    try {
+      const res = await fetch(`${NTFY}/ttsscan-p-${pin}-o`, {
+        method: 'POST',
+        body: JSON.stringify({ sid, offer })
+      });
+      if (peer !== directPeer) return;
+      if (res.ok) {
+        showDirectMsg('Nhập mã ' + pin + ' trên máy tính rồi bấm Kết nối.', true);
+      } else {
+        closeSignal();
+        showDirectMsg('Không gửi được mã 5 số (' + res.status + '). Dùng mục Ghép thủ công bên dưới.');
+      }
+    } catch {
+      if (peer !== directPeer) return;
+      closeSignal();
+      showDirectMsg('Không gửi được mã 5 số (lỗi mạng). Dùng mục Ghép thủ công bên dưới.');
     }
   } catch {
     closeDirect('');
@@ -253,6 +307,7 @@ $('connectDirect').onclick = async () => {
   }
   $('connectDirect').disabled = true;
   try {
+    closeSignal();
     await directPeer.setRemoteDescription(DirectPeer.decode(ans, 'answer'));
     $('directAnswer').value = '';
     showDirectMsg('Đang thiết lập kết nối trực tiếp…', true);
